@@ -31,6 +31,8 @@ env:
 
 jobs:
   resolve:
+    # Void-only tags are built and published by void-package.yml instead.
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'void-')
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.resolve.outputs.release_id }}
@@ -81,7 +83,10 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed curl jq meson gettext patchelf strace xorg-server-xvfb \
             python python-pip python-gobject python-requests python-pillow python-psutil python-vdf python-pefile \
-            gtk4 libadwaita libmanette webkitgtk-6.0
+            gtk4 libadwaita libmanette
+          if [ "$FROM_GIT" != "true" ]; then
+            pacman -S --noconfirm --needed webkitgtk-6.0
+          fi
 
       - name: Build AppImage
         run: |
@@ -141,7 +146,10 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git openssh curl jq \
             python-gobject python-requests python-pillow python-vdf python-psutil \
-            icoextract gtk4 libadwaita libmanette webkitgtk-6.0 meson
+            icoextract gtk4 libadwaita libmanette meson
+          if [ "$FROM_GIT" != "true" ]; then
+            pacman -S --noconfirm --needed webkitgtk-6.0
+          fi
 
       - name: Prepare PKGBUILD
         run: |
@@ -152,6 +160,7 @@ jobs:
           if [ "$FROM_GIT" = "true" ]; then
             cp "$SOURCE_TARBALL" /build/
             sed -i "s|^source=.*|source=(\"$(basename "$SOURCE_TARBALL")\")|" /build/PKGBUILD
+            sed -i "s/ 'webkitgtk-6.0'//" /build/PKGBUILD
           fi
 
       - name: Build package as non-root
@@ -447,6 +456,7 @@ jobs:
           if [ "$FROM_GIT" = "true" ]; then
             cp "$SOURCE_TARBALL" ../SOURCES/faugus-launcher-${TAG}.tar.gz
             sed -i "s|^Source0:.*|Source0:        faugus-launcher-%{version}.tar.gz|" faugus-launcher.spec
+            sed -i 's/ webkitgtk6.0//' faugus-launcher.spec
           else
             spectool -g -C ../SOURCES faugus-launcher.spec
           fi

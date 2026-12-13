@@ -1,0 +1,421 @@
+--- a/faugus/launcher.py
++++ b/faugus/launcher.py
+@@ -6,7 +6,6 @@
+ import subprocess
+ import sys
+ import threading
+-import urllib.parse
+ import warnings
+ import weakref
+ import gi
+@@ -158,7 +157,6 @@
+                     return GLib.SOURCE_REMOVE
+ 
+                 self.window.add_tick_callback(open_edit_mode)
+-            show_whats_new()
+             return
+ 
+         self.window.present()
+@@ -186,7 +184,6 @@
+     _background_delay_source = None
+     _carrousel_scroll_accum = 0.0
+     _carrousel_scroll_time = 0
+-    _epic_login_open = False
+ 
+     def __init__(self, app):
+         super().__init__(application=app, title="Faugus")
+@@ -5964,7 +5961,7 @@
+             return
+ 
+         if game.epic_app and game.gameid not in self.running and not read_epic_account():
+-            self.show_epic_login(game, with_logs)
++            show_store_sign_in_unavailable(self)
+             return
+ 
+         if self.carrousel_active():
+@@ -6028,18 +6025,6 @@
+             return [APPIMAGE_PATH, "--game", gameid], {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+         return [sys.executable, "-m", "faugus.runner", "--game", gameid], subprocess_env()
+ 
+-    def show_epic_login(self, game, with_logs):
+-        if self._epic_login_open:
+-            return
+-
+-        def on_exit(status):
+-            self._epic_login_open = False
+-            if status == 0 and read_epic_account():
+-                self.on_button_play_clicked(None, game, with_logs)
+-
+-        self._epic_login_open = True
+-        tray_only_spawn(["faugus.launcher", "--epic-login"], on_exit=on_exit)
+-
+     def stop_running_game(self, gameid):
+         request_game_stop(gameid)
+         kill_by_faugusid(gameid)
+@@ -7201,7 +7186,6 @@
+         ("wayland", "checkbox_wayland", False),
+         ("wow64", "checkbox_wow64", False),
+         ("minimized-startup-enabled", "checkbox_minimized_startup", False),
+-        ("whats-new-enabled", "checkbox_whats_new", True),
+     )
+ 
+     def __init__(self, parent):
+@@ -7414,10 +7398,6 @@
+         self.checkbox_automatic_updates.set_tooltip_text(_("Checks for and updates Proton, Steam Linux Runtime, and other required components when launching a game"))
+         self.checkbox_automatic_updates.set_active(True)
+ 
+-        self.checkbox_whats_new = Gtk.CheckButton(label=_("What's new"))
+-        self.checkbox_whats_new.set_tooltip_text(_("Displays the release notes when the application starts"))
+-        self.checkbox_whats_new.set_active(True)
+-
+         self.checkbox_auto_create_shortcuts = Gtk.CheckButton(label=_("Auto-create shortcuts"))
+         self.checkbox_auto_create_shortcuts.set_tooltip_text(
+             _("Automatically creates shortcuts when installing something through the file manager")
+@@ -7537,7 +7517,6 @@
+                     self.checkbox_splash_window, self.checkbox_automatic_updates, self.checkbox_auto_close_on_launch,
+                     self.checkbox_gamepad_navigation, self.checkbox_autostart, self.checkbox_system_tray,
+                     self.checkbox_minimized_startup, self.checkbox_mono_icon, self.checkbox_auto_create_shortcuts,
+-                    self.checkbox_whats_new,
+                 ), spacing=4),
+             ),
+         )
+@@ -8200,228 +8179,12 @@
+         present_dialog(self)
+ 
+ 
+-def style_webview_scrollbars(webview):
+-    from gi.repository import WebKit
+-    rgba = webview.get_color()
+-    r, g, b = (round(channel * 255) for channel in (rgba.red, rgba.green, rgba.blue))
+-    css = f"""
+-    ::-webkit-scrollbar {{ width: 12px !important; background: transparent !important; }}
+-    ::-webkit-scrollbar-track {{ background: transparent !important; }}
+-    ::-webkit-scrollbar-thumb {{
+-        background-color: rgba({r}, {g}, {b}, 0.4) !important;
+-        border: 4px solid transparent !important;
+-        background-clip: padding-box !important;
+-        border-radius: 6px !important;
+-    }}
+-    ::-webkit-scrollbar-thumb:hover {{ background-color: rgba({r}, {g}, {b}, 0.6) !important; }}
+-    """
+-    webview.get_user_content_manager().add_style_sheet(WebKit.UserStyleSheet(
+-        css, WebKit.UserContentInjectedFrames.ALL_FRAMES, WebKit.UserStyleLevel.USER, None, None))
+-
+-
+-class EpicLoginDialog(Gtk.Dialog):
+-    def __init__(self):
+-        super().__init__(title=_("Sign in to Epic Games"))
+-        apply_titlebar_preference(self)
+-        hide_dialog_action_area(self)
+-        self.closed_event = threading.Event()
+-        self.signing_in = False
+-        self.popup_window = None
+-        self.connect("response", self.on_response)
+-
+-        self.label_status = Gtk.Label()
+-        self.label_status.set_wrap(True)
+-        self.label_status.set_max_width_chars(1)
+-        self.label_status.set_justify(Gtk.Justification.CENTER)
+-        self.label_status.set_margin_start(20)
+-        self.label_status.set_margin_end(20)
+-        self.label_status.set_margin_top(20)
+-        self.label_status.set_margin_bottom(20)
+-        self.label_status.set_visible(False)
+-
+-        gi.require_version("WebKit", "6.0")
+-        from gi.repository import WebKit
+-        self.webview = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
+-        self.webview.set_size_request(480, 640)
+-        self.webview.set_vexpand(True)
+-        self.webview.get_settings().set_user_agent(EPIC_USER_AGENT)
+-        self.webview.connect("decide-policy", self.on_webview_decide_policy)
+-        self.webview.connect("create", self.on_webview_create)
+-        self.webview.load_uri(EPIC_LOGIN_URL)
+-
+-        content_area = self.get_content_area()
+-        content_area.append(self.label_status)
+-        content_area.append(self.webview)
+-        self.maximize()
+-        self.present()
+-        style_webview_scrollbars(self.webview)
+-
+-    def show_status(self, text):
+-        self.label_status.set_text(text)
+-        self.label_status.set_visible(bool(text))
+-
+-    def on_response(self, dialog, response):
+-        self.closed_event.set()
+-        if self.popup_window:
+-            self.popup_window.destroy()
+-            self.popup_window = None
+-
+-    def on_webview_decide_policy(self, webview, decision, decision_type):
+-        from gi.repository import WebKit
+-        if decision_type != WebKit.PolicyDecisionType.NAVIGATION_ACTION:
+-            return False
+-        url = urllib.parse.urlsplit(decision.get_navigation_action().get_request().get_uri() or "")
+-        if url.hostname != "localhost":
+-            return False
+-        decision.ignore()
+-        code = urllib.parse.parse_qs(url.query).get("code")
+-        if code and not self.signing_in:
+-            self.sign_in(webview, code[0])
+-        return True
+-
+-    def on_webview_create(self, webview, action):
+-        from gi.repository import WebKit
+-        popup = WebKit.WebView(related_view=webview)
+-        window = Gtk.Window(title=self.get_title(), transient_for=self, modal=True, default_width=480, default_height=640)
+-        apply_titlebar_preference(window)
+-        window.set_child(popup)
+-        style_webview_scrollbars(popup)
+-        popup.connect("ready-to-show", lambda view: view.get_root().present())
+-        popup.connect("load-changed", lambda view, event: event == WebKit.LoadEvent.STARTED and view.get_root().present())
+-        popup.connect("close", lambda view: view.get_root().set_visible(False))
+-        window.set_hide_on_close(True)
+-        self.popup_window = window
+-        return popup
+-
+-    def sign_in(self, webview, code):
+-        self.signing_in = True
+-        webview.set_visible(False)
+-        self.show_status(_("Signing in..."))
+-        closed_event = self.closed_event
+-
+-        def run():
+-            error = login_epic_account(code)
+-            idle_add_while_open(closed_event, self.on_login_finished, error)
+-
+-        run_in_background(run)
+-
+-    def on_login_finished(self, error):
+-        if not error:
+-            self.response(Gtk.ResponseType.OK)
+-            return False
+-        self.signing_in = False
+-        self.webview.set_visible(True)
+-        self.webview.load_uri(EPIC_LOGIN_URL)
+-        self.show_status(error)
+-        return False
+-
+-
+-class WhatsNewDialog(Gtk.Dialog):
+-    def __init__(self):
+-        super().__init__(title=_("What's new"))
+-        apply_titlebar_preference(self)
+-        hide_dialog_action_area(self)
+-        self.set_default_size(1000, 700)
+-
+-        self.closed_event = threading.Event()
+-
+-        gi.require_version("WebKit", "6.0")
+-        from gi.repository import WebKit
+-        self.webview = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
+-        self.webview.set_vexpand(True)
+-        self.webview.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+-        self.webview.connect("decide-policy", self.on_decide_policy)
+-
+-        self.checkbox_dont_show = Gtk.CheckButton(label=_("Don't show this next time"))
+-        self.checkbox_dont_show.set_margin_start(20)
+-        self.checkbox_dont_show.set_margin_end(20)
+-        self.checkbox_dont_show.set_margin_top(10)
+-        self.checkbox_dont_show.set_margin_bottom(20)
+-
+-        self.get_content_area().append(self.webview)
+-        self.get_content_area().append(self.checkbox_dont_show)
+-        self.connect("response", self.on_response)
+-        self.present()
+-        style_webview_scrollbars(self.webview)
+-
+-        closed_event = self.closed_event
+-
+-        def run():
+-            import requests
+-            try:
+-                response = requests.get(
+-                    "https://api.github.com/repos/Faugus/faugus-launcher/releases/tags/{0}".format(VERSION),
+-                    headers={"Accept": "application/vnd.github.html+json"},
+-                    timeout=15,
+-                )
+-                response.raise_for_status()
+-                body = response.json().get("body_html", "")
+-            except Exception as e:
+-                print(e)
+-                body = ""
+-            idle_add_while_open(closed_event, self.show_body, body)
+-
+-        run_in_background(run)
+-
+-    def show_body(self, body):
+-        color = self.get_color().to_string()
+-        self.webview.load_html(f"""<!DOCTYPE html>
+-<html><head><meta charset="utf-8"><style>
+-body {{ color: {color}; font-family: sans-serif; margin: 20px; line-height: 1.5; }}
+-a {{ color: inherit; }}
+-img, video {{ max-width: 100%; height: auto; }}
+-details {{ margin: 8px 0; }}
+-summary {{ cursor: pointer; font-weight: bold; }}
+-</style></head><body><h1>Faugus {VERSION}</h1>{body}</body></html>""", "https://github.com/")
+-
+-    def on_decide_policy(self, webview, decision, decision_type):
+-        from gi.repository import WebKit
+-        if decision_type == WebKit.PolicyDecisionType.NAVIGATION_ACTION:
+-            action = decision.get_navigation_action()
+-            if action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED:
+-                decision.ignore()
+-                open_uri(self, action.get_request().get_uri())
+-                return True
+-        if decision_type == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION:
+-            decision.ignore()
+-            open_uri(self, decision.get_navigation_action().get_request().get_uri())
+-            return True
+-        return False
+-
+-    def on_response(self, dialog, response):
+-        self.closed_event.set()
+-        if self.checkbox_dont_show.get_active():
+-            cfg = ConfigManager()
+-            cfg.set_value("whats-new-enabled", False)
+-            cfg.save_config()
+-
+-
+-def show_whats_new():
+-    cfg = ConfigManager()
+-    if cfg.config.get("whats-new-enabled") != "True" or cfg.config.get("whats-new-version") == VERSION:
+-        return
+-    cfg.set_value("whats-new-version", VERSION)
+-    cfg.save_config()
+-    tray_only_spawn(["faugus.launcher", "--whats-new"])
+-
+-
+-def run_dialog_process(dialog_class):
+-    responses = []
+-
+-    def on_response(dialog, response):
+-        responses.append(response)
+-        dialog.destroy()
+-
+-    def on_activate(app):
+-        dialog = dialog_class()
+-        dialog.connect("response", on_response)
+-        app.add_window(dialog)
+-
+-    app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+-    app.connect("startup", lambda app: apply_app_theme(ConfigManager()))
+-    app.connect("activate", on_activate)
+-    app.run([])
+-    return 0 if Gtk.ResponseType.OK in responses else 1
++def show_store_sign_in_unavailable(parent):
++    show_message_dialog(
++        _("In-app store sign-in is unavailable."),
++        _("Existing signed-in accounts can still be used."),
++        parent=parent,
++    )
+ 
+ 
+ class AddGame(Gtk.Box, HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddAppMixin, LosslessMixin):
+@@ -8571,7 +8334,7 @@
+         self.entry_epic_user.set_sensitive(False)
+         self.entry_epic_user.set_hexpand(True)
+         self.entry_epic_user.set_text(_("Loading..."))
+-        self.button_epic_login = Gtk.Button(label=_("Sign in"))
++        self.button_epic_login = Gtk.Button(label=_("Sign-in unavailable"))
+         self.button_epic_login.set_size_request(120, -1)
+         self.button_epic_login.connect("clicked", self.on_button_epic_login_clicked)
+ 
+@@ -9761,7 +9524,6 @@
+         previous = self.epic_account
+         self.epic_account = account
+         self.entry_epic_user.set_text(account["name"] if account else _("Not logged in"))
+-        self.button_epic_login.set_label(_("Switch User") if account else _("Sign in"))
+         if account and (account != previous or not self.epic_games) and not self.editing_epic:
+             self.load_epic_games(account)
+         self.update_epic_login_state()
+@@ -9775,27 +9537,7 @@
+             widget.set_sensitive(unlocked)
+ 
+     def on_button_epic_login_clicked(self, button):
+-        closed_event = self.closed_event
+-
+-        def on_login_closed():
+-            button.set_sensitive(True)
+-            self.refresh_epic_account()
+-
+-        def open_login():
+-            tray_only_spawn(["faugus.launcher", "--epic-login"],
+-                            on_exit=lambda status: idle_add_while_open(closed_event, on_login_closed))
+-            return False
+-
+-        button.set_sensitive(False)
+-        if not self.epic_account:
+-            open_login()
+-            return
+-
+-        def sign_out():
+-            logout_epic_account()
+-            idle_add_while_open(closed_event, open_login)
+-
+-        run_in_background(sign_out)
++        show_store_sign_in_unavailable(self)
+ 
+     def load_epic_games(self, account):
+         self.epic_games = []
+@@ -10402,11 +10144,9 @@
+ def main():
+     suppress_adwaita_theme_warning()
+ 
+-    if "--whats-new" in sys.argv:
+-        sys.exit(run_dialog_process(WhatsNewDialog))
+-
+-    if "--epic-login" in sys.argv:
+-        sys.exit(run_dialog_process(EpicLoginDialog))
++    if any(arg in ("--whats-new", "--epic-login", "--gog-login") for arg in sys.argv[1:]):
++        print("This feature is unavailable in this build.", file=sys.stderr)
++        raise SystemExit(2)
+ 
+     start_hidden = "--hide" in sys.argv
+     console_mode = "--console" in sys.argv
+--- a/faugus/utils.py
++++ b/faugus/utils.py
+@@ -2060,10 +2060,6 @@
+     combobox.configure_ellipsize(20)
+ 
+ 
+-EPIC_LOGIN_URL = "https://www.epicgames.com/id/login?responseType=code"
+-EPIC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLauncher"
+-
+-
+ def ensure_legendary():
+     if not os.path.exists(LEGENDARY):
+         subprocess.run([sys.executable, "-m", "faugus.components", "legendary"], capture_output=True, env=subprocess_env())
+@@ -2083,19 +2079,6 @@
+     return subprocess.run([LEGENDARY, *args], capture_output=True, text=True)
+ 
+ 
+-def login_epic_account(code):
+-    result = run_legendary("auth", "--code", code)
+-    if result is None:
+-        return _("Failed to download Legendary")
+-    if read_epic_account():
+-        return ""
+-    return epic_error(result.stderr) or _("Sign-in failed")
+-
+-
+-def logout_epic_account():
+-    run_legendary("auth", "--delete")
+-
+-
+ def read_epic_library():
+     result = run_legendary("list", "--json")
+     try:
+--- a/faugus/config_manager.py
++++ b/faugus/config_manager.py
+@@ -31,8 +31,6 @@
+             'automatic-updates': 'True',
+             'show-donate': 'True',
+             'donate-last': '',
+-            'whats-new-version': '',
+-            'whats-new-enabled': 'True',
+             'playtime': 0,
+             'gamepad-navigation': 'False',
+             'minimized-startup-enabled': 'False',

@@ -1,0 +1,14 @@
+# Template file for 'faugus-launcher'
+pkgname=faugus-launcher
+version=2.6.4
+revision=1
+build_style=meson
+hostmakedepends="gettext python3"
+depends="python3 python3-gobject python3-requests python3-Pillow python3-vdf
+ python3-psutil python3-icoextract gtk4 libadwaita libmanette hicolor-icon-theme"
+short_desc="Lightweight and minimalist game launcher"
+maintainer="Orphaned <orphan@voidlinux.org>"
+license="MIT"
+homepage="https://github.com/Faugus/faugus-launcher"
+distfiles="https://github.com/Faugus/faugus-launcher/archive/refs/tags/${version}.tar.gz"
+checksum=fa05809a88d9770bb6687d81f2873dcd9d10755ae9346f2ba29df0c48bd67c8a

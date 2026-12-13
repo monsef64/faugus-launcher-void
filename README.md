@@ -20,6 +20,14 @@ sudo dnf -y copr enable faugus/faugus-launcher
 sudo dnf -y install faugus-launcher
 ```
 
+## Void Linux (local XBPS package)
+
+A community package template for the upstream 2.6.4 release is provided in
+[`packaging/void`](packaging/void/README.md). Follow those instructions to build
+and install it with `xbps-src`, or download a GitHub Actions artifact. The
+Void build removes in-app Epic sign-in and the What's New dialog, so it does
+not require WebKitGTK 6.0. See the package instructions for details.
+
 ## Debian-based distributions
 ### PPA (Ubuntu, Mint, KDE Neon...)
 ```
@@ -75,8 +83,16 @@ sudo ninja install
 ```
 ### Dependencies:
 ```
-meson ninja pygobject requests pillow vdf psutil icoextract gtk4 libadwaita libmanette webkitgtk-6.0
+meson ninja pygobject requests pillow vdf psutil icoextract gtk4 libadwaita libmanette
 ```
+
+## Store sign-in in this checkout
+
+The embedded Epic/GOG sign-in and What's New dialogs are removed, so building
+this checkout does not require WebKitGTK 6.0. In-app store sign-in and account
+switching are unavailable; existing signed-in accounts are not deleted. The
+Void package builds upstream 2.6.4 with a separate patch; see its instructions
+for the differences.
 
 # Usage
 [![YouTube](http://i.ytimg.com/vi/Ay6C2f55Pc8/hqdefault.jpg)](https://www.youtube.com/watch?v=Ay6C2f55Pc8)

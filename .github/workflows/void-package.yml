@@ -1,0 +1,89 @@
+name: Build Void Linux package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    paths:
+      - 'packaging/void/**'
+      - 'faugus/**'
+      - 'tests/**'
+      - '.github/workflows/void-package.yml'
+  pull_request:
+    paths:
+      - 'packaging/void/**'
+      - 'faugus/**'
+      - 'tests/**'
+      - '.github/workflows/void-package.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'void-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify release matches the package template
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          . packaging/void/template
+          expected="void-${version}_${revision}"
+          if [ "$RELEASE_TAG" != "$expected" ]; then
+            echo "Expected release tag $expected, got $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+      - name: Test WebKit-free checkout behavior
+        run: python3 -m unittest discover -s tests -v
+
+      # GitHub-hosted runners are ephemeral. xbps-src needs mount namespaces
+      # and a chroot, so the Void build runs in a privileged container.
+      - name: Build and check the local XBPS repository
+        run: |
+          mkdir -p "$RUNNER_TEMP/void-package"
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE/packaging/void:/recipe:ro" \
+            -v "$RUNNER_TEMP/void-package:/output" \
+            ghcr.io/void-linux/void-glibc-full:latest \
+            /bin/sh /recipe/ci-build.sh
+
+      - name: Upload XBPS package and repository index
+        uses: actions/upload-artifact@v4
+        with:
+          name: faugus-launcher-void-x86_64
+          path: |
+            ${{ runner.temp }}/void-package/*.xbps
+            ${{ runner.temp }}/void-package/*-repodata
+          if-no-files-found: error
+
+  publish-release:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'void-')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the built repository
+        uses: actions/download-artifact@v4
+        with:
+          name: faugus-launcher-void-x86_64
+          path: void-package
+
+      - name: Attach package and local repository archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tar -czf faugus-launcher-void-x86_64-repository.tar.gz -C void-package .
+          gh release upload "$RELEASE_TAG" void-package/*.xbps \
+            faugus-launcher-void-x86_64-repository.tar.gz --clobber
