@@ -116,15 +116,20 @@ export MAIN_BIN=faugus-launcher
 export DESKTOP="/usr/share/applications/$APP_ID.desktop"
 export ICON="/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 
-sh "$QUICK_SHARUN" \
-	/usr/bin/faugus-launcher \
+set -- /usr/bin/faugus-launcher \
 	"$PY_DYNLOAD"/_ssl.* \
 	"$PY_DYNLOAD"/_hashlib.* \
 	/usr/lib/libgtk-4.so* \
 	/usr/lib/libadwaita-1.so* \
-	/usr/lib/libmanette-0.2.so* \
-	/usr/lib/libwebkitgtk-6.0.so* \
-	/usr/lib/libjavascriptcoregtk-6.0.so*
+	/usr/lib/libmanette-0.2.so*
+
+# Older upstream releases still use the embedded browser. Git builds of this
+# checkout do not, so do not require or bundle WebKit for those builds.
+if grep -q 'require_version("WebKit", "6.0")' "$SOURCE_DIR/faugus/launcher.py"; then
+	set -- "$@" /usr/lib/libwebkitgtk-6.0.so* /usr/lib/libjavascriptcoregtk-6.0.so*
+	NEEDS_WEBKIT=1
+fi
+sh "$QUICK_SHARUN" "$@"
 
 cat > "$APPDIR/bin/faugus-launcher" <<'WRAPPER'
 #!/bin/sh
@@ -138,7 +143,9 @@ esac
 WRAPPER
 chmod +x "$APPDIR/bin/faugus-launcher"
 
-echo 'WEBKIT_DMABUF_RENDERER_FORCE_SHM=1' >> "$APPDIR/.env"
+if [ "${NEEDS_WEBKIT:-0}" = 1 ]; then
+	echo 'WEBKIT_DMABUF_RENDERER_FORCE_SHM=1' >> "$APPDIR/.env"
+fi
 
 python3 -m compileall -q -j0 "$APPDIR"/lib/python3*
 

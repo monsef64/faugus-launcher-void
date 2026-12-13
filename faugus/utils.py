@@ -2154,10 +2154,6 @@ def populate_combobox_with_runners(combobox):
     combobox.configure_ellipsize(20)
 
 
-EPIC_LOGIN_URL = "https://www.epicgames.com/id/login?responseType=code"
-EPIC_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) EpicGamesLauncher"
-
-
 def ensure_legendary():
     if not os.path.exists(LEGENDARY):
         subprocess.run([sys.executable, "-m", "faugus.components", "legendary"], capture_output=True, env=subprocess_env())
@@ -2177,19 +2173,6 @@ def run_legendary(*args):
     return subprocess.run([LEGENDARY, *args], capture_output=True, text=True)
 
 
-def login_epic_account(code):
-    result = run_legendary("auth", "--code", code)
-    if result is None:
-        return _("Failed to download Legendary")
-    if read_epic_account():
-        return ""
-    return epic_error(result.stderr) or _("Sign-in failed")
-
-
-def logout_epic_account():
-    run_legendary("auth", "--delete")
-
-
 def read_epic_library():
     result = run_legendary("list", "--json")
     try:
@@ -2200,9 +2183,6 @@ def read_epic_library():
                   key=lambda game: game[1].lower())
 
 
-GOG_LOGIN_URL = ("https://auth.gog.com/auth?client_id=46899977096215655"
-                 "&redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient"
-                 "&response_type=code&layout=galaxy")
 GOG_USER = os.path.join(GOG_CONFIG, "user.json")
 
 
@@ -2240,29 +2220,6 @@ def gog_api(url, token):
     response = requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=15)
     response.raise_for_status()
     return response.json()
-
-
-def login_gog_account(code):
-    if not ensure_gogdl():
-        return _("Failed to download GOGDL")
-    credentials = gog_credentials("--code", code)
-    if not credentials:
-        return _("Sign-in failed")
-    try:
-        user = gog_api("https://embed.gog.com/userData.json", credentials["access_token"])
-    except Exception:
-        user = {}
-    save_json_file({"user_id": credentials.get("user_id") or user.get("galaxyUserId"),
-                    "username": user.get("username")}, GOG_USER)
-    return "" if read_gog_account() else _("Sign-in failed")
-
-
-def logout_gog_account():
-    for path in (GOG_AUTH, GOG_USER):
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
 
 
 def read_gog_library():
@@ -2312,13 +2269,13 @@ def uninstall_epic_app(app_name):
 STORES = {
     "egs": {
         "field": "epic_app", "library_field": "epic_library", "ensure": ensure_legendary,
-        "account": read_epic_account, "library": read_epic_library, "logout": logout_epic_account,
-        "installed": epic_installed_game, "uninstall": uninstall_epic_app, "login": "--epic-login",
+        "account": read_epic_account, "library": read_epic_library,
+        "installed": epic_installed_game, "uninstall": uninstall_epic_app,
     },
     "gog_games": {
         "field": "gog_app", "library_field": "gog_library", "ensure": ensure_gogdl,
-        "account": read_gog_account, "library": read_gog_library, "logout": logout_gog_account,
-        "installed": gog_installed_game, "uninstall": uninstall_gog_game, "login": "--gog-login",
+        "account": read_gog_account, "library": read_gog_library,
+        "installed": gog_installed_game, "uninstall": uninstall_gog_game,
     },
 }
 
