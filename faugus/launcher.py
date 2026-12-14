@@ -436,6 +436,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.add_action(self.action_context_show_logs)
 
         self.load_config()
+        self.install_window_background()
 
         if os.path.isdir(LOCALE_DIR):
             run_in_background(get_translation_completions, LOCALE_DIR, "faugus-launcher")
@@ -614,6 +615,51 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             position_wrapper.set_center_widget(content_group)
 
         return position_wrapper
+
+    def install_window_background(self):
+        """Keep the main window opaque even when a GTK theme omits its base."""
+        self.update_window_background()
+        window_ref = weakref.ref(self)
+
+        def queue_update(*_args):
+            def update():
+                window = window_ref()
+                if window is not None:
+                    window.update_window_background()
+                return False
+            GLib.idle_add(update)
+
+        self.connect("realize", queue_update)
+        settings = Gtk.Settings.get_default()
+        for name in ("gtk-theme-name", "gtk-application-prefer-dark-theme",
+                     "gtk-interface-color-scheme"):
+            if settings.find_property(name) is not None:
+                settings.connect(f"notify::{name}", queue_update)
+        if self.theme_engine == "adwaita":
+            Adw.StyleManager.get_default().connect("notify::dark", queue_update)
+
+    def update_window_background(self):
+        context = self.get_style_context()
+        rgb = None
+        for name in ("theme_bg_color", "window_bg_color"):
+            found, color = context.lookup_color(name)
+            if found and color.alpha > 0:
+                rgb = tuple(round(max(0, min(1, c)) * 255)
+                            for c in (color.red, color.green, color.blue))
+                break
+        if rgb is None:
+            # Some themes define no background color. Choose a readable solid
+            # fallback based on their foreground instead of drawing nothing.
+            foreground = self.get_named_rgb("theme_fg_color", fallback=(255, 255, 255))
+            rgb = (246, 245, 244) if sum(foreground) < 384 else (30, 30, 34)
+        r, g, b = rgb
+        add_css_once(
+            "main_window_background",
+            f"window.main-window {{ background-color: rgb({r}, {g}, {b}); "
+            "background-image: none; }",
+            Gtk.STYLE_PROVIDER_PRIORITY_USER + 1,
+        )
+        return False
 
     def get_named_rgb(self, name, fallback=(30, 30, 34)):
         found, rgba = self.get_style_context().lookup_color(name)

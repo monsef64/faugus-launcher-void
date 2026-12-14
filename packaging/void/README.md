@@ -64,7 +64,7 @@ workflow with untrusted code on a persistent self-hosted runner.
 ## Releases
 
 A release with a tag matching the template version and revision (for example,
-`void-2.6.4_1`) builds the package and attaches both the `.xbps` file and a
+`void-2.6.4_2`) builds the package and attaches both the `.xbps` file and a
 `faugus-launcher-void-x86_64-repository.tar.gz` local repository archive. To
 install, download and extract the repository archive, enter the extracted
 directory, and run:
